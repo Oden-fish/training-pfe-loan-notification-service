@@ -1,0 +1,1 @@
+ce_specversion:1.0,ce_type:loan.hello.v1,ce_source:/loan-application-service,ce_id:hello-0001,content-type:application/json	{"message":"Hello, World"}
