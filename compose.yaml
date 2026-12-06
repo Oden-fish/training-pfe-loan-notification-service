@@ -1,0 +1,25 @@
+# ローカルで動作確認するための依存サービス(開発環境ガイド 4章)。
+# - make deps-up で起動し、make deps-down で停止する(データも消える)。
+# - イメージのタグは training-pfe-workshop の versions.env に合わせる。
+# - ポートは 127.0.0.1 にだけ公開する(サーバーの外からは接続できない)。
+name: loan-notification-deps
+
+services:
+  kafka:
+    # versions.env の KAFKA_VERSION。単一ノードの KRaft で起動し、既定の設定で localhost:9092 を広告する。
+    # KAFKA_ で始まる環境変数を 1 つでも指定すると既定の設定が使われなくなるので、指定しない
+    image: docker.io/apache/kafka:4.3.2
+    ports:
+      - "127.0.0.1:9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      retries: 30
+
+  mailpit:
+    # 通知メールの送信先の模擬。SMTP は 1025、受信したメールを見る画面は 8025。versions.env の MAILPIT_VERSION
+    # (healthcheck はイメージに定義されている)
+    image: docker.io/axllent/mailpit:v1.34.1
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
