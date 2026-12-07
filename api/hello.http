@@ -7,5 +7,5 @@ GET http://localhost:8083/hello
 ### ヘルスチェック
 GET http://localhost:8083/healthz
 
-### Mailpit が動いているか(make deps-up の後)
-GET http://localhost:8025/readyz
+### Mailpit が受け取ったメールの一覧(make kafka-publish EVENT=dev/events/hello.txt の後)
+GET http://localhost:8025/api/v1/messages
