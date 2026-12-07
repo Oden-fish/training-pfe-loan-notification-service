@@ -2,7 +2,7 @@
 
 与信審査アプリ: 審査結果の通知 (Go)
 
-> **現在は Hello World の段階です。** 開発環境(Dev Container、`make`、依存サービス)が動くことを確かめるための最小限のコードだけが入っています。イベントの受信とメールの送信は、これから実装します。
+> **現在は Hello World の段階です。** 開発環境が動くことと、依存サービスに接続できることを確かめるための最小限のコードだけが入っています。審査結果の通知は、これから実装します。
 
 | 項目 | 内容 |
 |---|---|
@@ -51,7 +51,13 @@ make lint    # go vet と golangci-lint。フォーマットの指摘があれ�
 
 初回の `make lint` は、golangci-lint を `bin/` にインストールするので時間がかかります。Go の module は Docker の volume(`pfe-go-mod-cache`。Go のリポジトリで共通)に保存されるので、コンテナを作り直しても再取得しません。
 
-単体テストは `net/http/httptest` で HTTP のハンドラーを確認します。Kafka や Mailpit を使う処理を実装するときは、testcontainers-go でコンテナを起動するテストを追加します。
+| テスト | 内容 |
+|---|---|
+| `internal/server` | HTTP のハンドラー(`net/http/httptest`) |
+| `internal/event` | Kafka のイベントを受け取り、通知を送ること。`kfake`(franz-go に含まれる、メモリ上で動く Kafka の模擬)を使う |
+| `internal/mail` | 日本語の件名と本文を含むメールの組み立て |
+
+Kafka のテストに Testcontainers を使わないのは、testcontainers-go の Kafka モジュールが `apache/kafka` のイメージに対応していないためです。Docker が無くても動き、数秒で終わります。
 
 ### 3. ローカルで起動して API を呼ぶ
 
@@ -71,15 +77,14 @@ curl -s http://localhost:8083/healthz
 # {"status":"UP"}
 ```
 
-依存サービスも確認します。
+Kafka にイベントを送り、アプリがメールを送ることを確認します。
 
 ```bash
-curl -s http://localhost:8025/readyz             # Mailpit が動いている(HTTP 200)
-make kafka-publish EVENT=dev/events/hello.txt   # サンプルのイベント(CloudEvents の binary モード)を送る
-make kafka-consume                              # ヘッダー(ce_type など)と値が表示される。Ctrl+C で終了
+make kafka-publish EVENT=dev/events/hello.txt    # アプリのログに "notification sent" と出る
+curl -s http://localhost:8025/api/v1/messages   # Mailpit が受け取ったメールの一覧(JSON)
 ```
 
-Mailpit の画面(受信したメールの一覧)は、PC のブラウザで 8025 を開いて確認します(下の「PC のブラウザで開く」を参照)。メールの送信はこれから実装するので、今は空です。
+Mailpit の画面(受信したメールの一覧)は、PC のブラウザで 8025 を開いて確認します(下の「PC のブラウザで開く」を参照)。件名が「与信審査アプリからのお知らせ」のメールが届いています。
 
 終わったら停止します。依存サービスのデータは消えます。
 
@@ -130,7 +135,9 @@ Dev Container の中で起動したアプリ(8083)と Mailpit の画面(8025)は
 api/                            動作確認用の .http ファイル(今後 OpenAPI の定義も置く)
 cmd/loan-notification-service/  main パッケージ(起動と終了の処理)
 dev/events/                     Kafka に送るサンプルのイベント
-internal/server/                HTTP のハンドラーとテスト
+internal/event/                 Kafka のイベントの受信
+internal/mail/                  メールの送信(SMTP)
+internal/server/                HTTP のハンドラー
 .golangci.yml                   golangci-lint の設定
 compose.yaml                    ローカルの依存サービス
 Makefile                        共通のターゲット(CI も同じターゲットを呼ぶ)
@@ -143,6 +150,10 @@ Go の module のパスは `training-pfe/loan-notification-service` です。Git
 | 設定 | 既定値 | 上書きする環境変数 |
 |---|---|---|
 | ポート | `8083` | `PORT` |
+| Kafka の接続先(カンマ区切り) | `localhost:9092` | `KAFKA_BOOTSTRAP_SERVERS` |
+| イベントを受け取るトピック | `loan-application-events` | `LOAN_EVENTS_TOPIC` |
+| SMTP サーバー | `localhost:1025`(Mailpit) | `SMTP_ADDR` |
+| メールの差出人 / 宛先 | `loan-screening@example.com` / `applicant@example.com` | `MAIL_FROM` / `MAIL_TO` |
 
 ## バージョン
 
