@@ -121,6 +121,7 @@ Dev Container の中で起動したアプリ(8083)と Mailpit の画面(8025)は
 | `make lint` / `make fmt` | 静的解析とフォーマットのチェック / 自動修正(go vet、golangci-lint) |
 | `make run` | アプリをローカルで起動する(`go run`) |
 | `make image` | コンテナイメージを作る(ko)。`REGISTRY` を指定すると push する |
+| `make release-image` / `make print-version` | タグ `v1.2.3` のコミットで、このコミットのイメージ(`sha-<短い SHA>`)に `1.2.3` のタグを追加する(作り直さない)/ このコミットのイメージのタグを表示する。どちらも CI が使う(`training-pfe-workshop` の Ch4-4) |
 | `make clean` | `bin/`(実行ファイルと開発ツール)を消す |
 | `make deps-up` / `make deps-down` | 依存サービス(`compose.yaml`)の起動と停止 |
 | `make deps-ps` / `make deps-logs` | 依存サービスの状態とログ |
