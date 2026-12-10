@@ -5,6 +5,7 @@ on:
   pull_request:
   push:
     branches: [main, "release/**"]
+    tags: ["v*.*.*"]
 
 permissions:
   contents: read
@@ -15,5 +16,10 @@ jobs:
     uses: Oden-fish/training-pfe-platform-pipelines/.github/workflows/ci.yaml@v1
     with:
       language: go
+      # タグ v1.2.3 では、イメージを作り直さずに、そのコミットのイメージに 1.2.3 のタグを追加する
+      tag-targets: release-image
+      # push の後に、環境リポジトリの notification のタグを書き換える PR を出す(main → dev、release/* → staging、タグ → production)
+      promote: notification
     secrets:
       registry-password: ${{ secrets.REGISTRY_PASSWORD }}
+      env-repo-token: ${{ secrets.ENV_REPO_TOKEN }}
