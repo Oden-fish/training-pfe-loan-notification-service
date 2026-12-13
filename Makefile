@@ -9,6 +9,11 @@ APP_NAME := loan-notification-service
 # イメージの push 先(例: docker.io/<namespace>)。空のときは push せず、ローカルの Docker にだけ作る
 REGISTRY ?=
 IMAGE_TAG ?= sha-$(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
+# タグ v1.2.3 を付けたコミットでは 1.2.3。make release-image で、このコミットのイメージ(IMAGE_TAG)に追加するタグ
+RELEASE_TAG := $(patsubst v%,%,$(shell git describe --tags --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null))
+# crane(イメージにタグを追加する)。バージョンは training-pfe-workshop の versions.env に合わせる
+CRANE_VERSION := v0.22.1
+CRANE := $(CURDIR)/bin/crane-$(CRANE_VERSION)
 
 KAFKA_TOPIC := loan-application-events
 COMPOSE := docker compose
@@ -57,6 +62,18 @@ else
 	KO_DOCKER_REPO=$(REGISTRY) $(KO) build --base-import-paths --tags $(IMAGE_TAG) ./cmd/$(APP_NAME)
 endif
 
+##@ リリース
+
+.PHONY: release-image
+release-image: $(CRANE) ## このコミットのイメージ(sha-<短い SHA>)にバージョンのタグを追加する。作り直さない(タグ v1.2.3 のコミットで、REGISTRY を指定する)
+	@test -n "$(REGISTRY)" || { echo "REGISTRY=<push 先>(例: docker.io/<namespace>)を指定してください" >&2; exit 1; }
+	@test -n "$(RELEASE_TAG)" || { echo "タグ v<x.y.z> を付けたコミットで実行してください" >&2; exit 1; }
+	$(CRANE) tag $(REGISTRY)/$(APP_NAME):$(IMAGE_TAG) $(RELEASE_TAG)
+
+.PHONY: print-version
+print-version: ## このコミットのイメージのタグを表示する(タグ v1.2.3 のコミットでは 1.2.3)。CI が環境の更新に使う
+	@echo $(or $(RELEASE_TAG),$(IMAGE_TAG))
+
 .PHONY: clean
 clean: ## ビルドの成果物と開発ツールを消す
 	rm -rf $(LOCALBIN)
@@ -101,3 +118,10 @@ kafka-publish: ## Kafka にイベントを送る(例: make kafka-publish EVENT=d
 	@test -n "$(EVENT)" || { echo "EVENT=<ファイル> を指定してください" >&2; exit 1; }
 	$(COMPOSE) exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 \
 	  --topic $(KAFKA_TOPIC) --reader-property parse.headers=true < $(EVENT)
+
+$(CRANE):
+	mkdir -p $(dir $@)
+	arch=$$(uname -m | sed -e 's/aarch64/arm64/'); \
+	  curl -fsSL "https://github.com/google/go-containerregistry/releases/download/$(CRANE_VERSION)/go-containerregistry_$$(uname -s)_$$arch.tar.gz" \
+	  | tar -xz -C $(dir $@) crane
+	mv $(dir $@)crane $@
