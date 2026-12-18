@@ -52,7 +52,7 @@ fmt: $(GOLANGCI_LINT) ## フォーマットの自動修正(gofmt、goimports)
 
 .PHONY: run
 run: ## アプリをローカルで起動する(http://localhost:8083。ソースを変えたら起動し直す)
-	go run ./cmd/$(APP_NAME)
+	FLAGD_HOST=localhost go run ./cmd/$(APP_NAME)
 
 .PHONY: image
 image: $(KO) ## コンテナイメージを作る(ko)。REGISTRY を指定すると push する

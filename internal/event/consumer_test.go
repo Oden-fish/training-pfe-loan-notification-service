@@ -2,7 +2,6 @@ package event_test
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -15,19 +14,6 @@ import (
 
 const topic = "loan-application-events"
 
-// fakeNotifier は、送られた通知の本文を記録する。"fail" という本文のときは失敗する。
-type fakeNotifier struct {
-	bodies chan string
-}
-
-func (f *fakeNotifier) Notify(_ context.Context, _, body string) error {
-	if body == "fail" {
-		return errors.New("smtp is down")
-	}
-	f.bodies <- body
-	return nil
-}
-
 // kfake(メモリ上で動く Kafka の模擬)にイベントを送り、通知が送られることを確認する。
 func TestConsumerSendsNotifications(t *testing.T) {
 	cluster, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
@@ -37,7 +23,9 @@ func TestConsumerSendsNotifications(t *testing.T) {
 	t.Cleanup(cluster.Close)
 
 	notifier := &fakeNotifier{bodies: make(chan string, 10)}
-	consumer, err := event.NewConsumer(cluster.ListenAddrs(), topic, "test", notifier, slog.New(slog.DiscardHandler))
+	logger := slog.New(slog.DiscardHandler)
+	handler := event.NewHandler(notifier, fakeFlags{notifications: true}, logger)
+	consumer, err := event.NewConsumer(cluster.ListenAddrs(), topic, "test", handler, logger)
 	if err != nil {
 		t.Fatalf("NewConsumer: %v", err)
 	}

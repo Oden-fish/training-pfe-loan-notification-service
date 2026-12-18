@@ -6,9 +6,10 @@
 
 | 項目 | 内容 |
 |---|---|
-| 言語 | Go 1.27(標準ライブラリの `net/http`) |
+| 言語 | Go 1.27(標準ライブラリの `net/http`。Dapr を使うときは Dapr の Go SDK の HTTP サーバー) |
 | アプリのポート | 8083 |
-| 依存サービス | Kafka(イベントの受信)、Mailpit(メール送信の模擬) |
+| 依存サービス | Kafka(イベントの受信)、Mailpit(メール送信の模擬)、flagd(機能フラグ) |
+| Dapr(Ch7) | `LOAN_MESSAGING=dapr` で、Kafka から直接ではなく Dapr の pub/sub からイベントを受け取る(Dapr の Go SDK。購読はコードに書く) |
 | イメージのビルド | ko |
 
 ## 開発環境
@@ -54,7 +55,8 @@ make lint    # go vet と golangci-lint。フォーマットの指摘があれ�
 | テスト | 内容 |
 |---|---|
 | `internal/server` | HTTP のハンドラー(`net/http/httptest`) |
-| `internal/event` | Kafka のイベントを受け取り、通知を送ること。`kfake`(franz-go に含まれる、メモリ上で動く Kafka の模擬)を使う |
+| `internal/event` | イベントを受け取り、通知を送ること。Kafka は `kfake`(franz-go に含まれる、メモリ上で動く Kafka の模擬)を使う。Dapr は、サイドカーの代わりに CloudEvents(structured モード)を HTTP で送り、処理の結果(SUCCESS / DROP / RETRY)を確認する |
+| `internal/feature` | 機能フラグの評価。flagd の代わりに OpenFeature のメモリ上のプロバイダーを使う |
 | `internal/mail` | 日本語の件名と本文を含むメールの組み立て |
 
 Kafka のテストに Testcontainers を使わないのは、testcontainers-go の Kafka モジュールが `apache/kafka` のイメージに対応していないためです。Docker が無くても動き、数秒で終わります。
@@ -62,8 +64,8 @@ Kafka のテストに Testcontainers を使わないのは、testcontainers-go �
 ### 3. ローカルで起動して API を呼ぶ
 
 ```bash
-make deps-up   # Kafka と Mailpit を起動し、Kafka のトピック loan-application-events を作る
-make deps-ps   # 2 つとも (healthy) になっていることを確認する
+make deps-up   # Kafka、Mailpit、flagd を起動し、Kafka のトピック loan-application-events を作る
+make deps-ps   # Kafka と Mailpit が (healthy) になっていることを確認する(flagd はヘルスチェックが無いので running)
 make run       # http://localhost:8083 で起動する(ソースを変えたら Ctrl+C で止めて起動し直す)
 ```
 
@@ -85,6 +87,8 @@ curl -s http://localhost:8025/api/v1/messages   # Mailpit が受け取ったメ�
 ```
 
 Mailpit の画面(受信したメールの一覧)は、PC のブラウザで 8025 を開いて確認します(下の「PC のブラウザで開く」を参照)。件名が「与信審査アプリからのお知らせ」のメールが届いています。
+
+機能フラグ(OpenFeature)も試せます。`dev/flags/flags.json` の `notificationsEnabled` の `defaultVariant` を `disabled` にして保存してから、もう一度 `make kafka-publish` を実行すると、メールは送られず、ログに `notification skipped` と出ます。アプリと flagd の再起動は要りません。
 
 終わったら停止します。依存サービスのデータは消えます。
 
@@ -136,7 +140,9 @@ Dev Container の中で起動したアプリ(8083)と Mailpit の画面(8025)は
 api/                            動作確認用の .http ファイル(今後 OpenAPI の定義も置く)
 cmd/loan-notification-service/  main パッケージ(起動と終了の処理)
 dev/events/                     Kafka に送るサンプルのイベント
-internal/event/                 Kafka のイベントの受信
+dev/flags/                      flagd のフラグの定義(ローカル用)
+internal/event/                 イベントの受信(Kafka から直接、または Dapr の pub/sub から)
+internal/feature/               機能フラグ(OpenFeature)
 internal/mail/                  メールの送信(SMTP)
 internal/server/                HTTP のハンドラー
 .golangci.yml                   golangci-lint の設定
@@ -155,6 +161,17 @@ Go の module のパスは `training-pfe/loan-notification-service` です。Git
 | イベントを受け取るトピック | `loan-application-events` | `LOAN_EVENTS_TOPIC` |
 | SMTP サーバー | `localhost:1025`(Mailpit) | `SMTP_ADDR` |
 | メールの差出人 / 宛先 | `loan-screening@example.com` / `applicant@example.com` | `MAIL_FROM` / `MAIL_TO` |
+| イベントの受け取り方 | `kafka`(Kafka から直接)。`dapr` では Dapr の pub/sub から HTTP(`POST /dapr/events/hello`)で受け取る | `LOAN_MESSAGING` |
+| Dapr の pub/sub(Component)の名前 | `loan-pubsub` | `DAPR_PUBSUB_NAME` |
+| flagd の接続先 | 無し(フラグはすべて既定値)。`make run` は `localhost` を指定する | `FLAGD_HOST` / `FLAGD_PORT`(既定 8013) |
+
+機能フラグ:
+
+| フラグ | 既定値 | 内容 |
+|---|---|---|
+| `notificationsEnabled` | `true` | `false` のときは、通知のメールを送らない(受け取ったことだけをログに出す) |
+
+`LOAN_MESSAGING=dapr` は、Dapr のサイドカーと一緒に動かすためのものです。ローカルでは使わず、KinD で確かめます(`training-pfe-workshop` の Ch7-1)。Dapr のサイドカーは起動のときに `GET /dapr/subscribe` で購読の定義(pub/sub、トピック、CloudEvents の type で絞る規則)を読みます。
 
 ## バージョン
 
@@ -166,7 +183,8 @@ Go の module のパスは `training-pfe/loan-notification-service` です。Git
 | golangci-lint、ko | `Makefile` |
 | Go の Dev Container のイメージ、kubectl、Helm、GitHub CLI | `.devcontainer/devcontainer.json` |
 | kind | `.devcontainer/post-create.sh` |
-| Kafka、Mailpit | `compose.yaml` |
+| Kafka、Mailpit、flagd | `compose.yaml` |
+| Dapr の Go SDK(クラスターの Dapr とマイナーバージョンをそろえる) | `go.mod` |
 
 ## トラブルシューティング
 
