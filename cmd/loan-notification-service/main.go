@@ -20,6 +20,7 @@ import (
 	"training-pfe/loan-notification-service/internal/feature"
 	"training-pfe/loan-notification-service/internal/mail"
 	"training-pfe/loan-notification-service/internal/server"
+	"training-pfe/loan-notification-service/internal/telemetry"
 )
 
 const serviceName = "loan-notification-service"
@@ -41,6 +42,18 @@ func main() {
 }
 
 func run(logger *slog.Logger) error {
+	shutdownTracing, err := telemetry.Setup(context.Background(), logger)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(ctx); err != nil {
+			logger.Warn("failed to send remaining traces", "error", err)
+		}
+	}()
+
 	shutdownFlags, err := feature.Setup(logger)
 	if err != nil {
 		return err
@@ -85,7 +98,7 @@ func runWithKafka(ctx context.Context, logger *slog.Logger, addr, topic string, 
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.NewHandler(serviceName),
+		Handler:           server.WithTracing(server.NewHandler(serviceName)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -125,6 +138,8 @@ func runWithKafka(ctx context.Context, logger *slog.Logger, addr, topic string, 
 // サイドカーが GET /dapr/subscribe で購読の定義を読み、イベントを POST /dapr/events/hello に届ける。
 func runWithDapr(ctx context.Context, logger *slog.Logger, addr, topic string, handler *event.Handler) error {
 	router := chi.NewRouter()
+	// サイドカーがリクエストのヘッダーで渡す traceparent を読み、送ったサービスのトレースに続ける
+	router.Use(server.WithTracing)
 	router.Mount("/", server.NewHandler(serviceName))
 
 	srv := daprhttp.NewServiceWithMux(addr, router)

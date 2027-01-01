@@ -54,6 +54,7 @@ make lint    # go vet と golangci-lint。フォーマットの指摘があれ�
 
 | テスト | 内容 |
 |---|---|
+| `internal/telemetry` | 送り先の環境変数が無いときは記録しないこと、あるときは終了のときに残りを送ること |
 | `internal/server` | HTTP のハンドラー(`net/http/httptest`) |
 | `internal/event` | イベントを受け取り、通知を送ること。Kafka は `kfake`(franz-go に含まれる、メモリ上で動く Kafka の模擬)を使う。Dapr は、サイドカーの代わりに CloudEvents(structured モード)を HTTP で送り、処理の結果(SUCCESS / DROP / RETRY)を確認する |
 | `internal/feature` | 機能フラグの評価。flagd の代わりに OpenFeature のメモリ上のプロバイダーを使う |
@@ -111,6 +112,8 @@ docker run --rm --network=host ko.local/loan-notification-service:sha-<SHA>
 
 `REGISTRY` を指定すると、そのレジストリに push します(例: `make image REGISTRY=docker.io/<namespace>`)。事前に `docker login` が必要です。勉強会では CI が push するので、手元で push する必要はありません。
 
+イメージには、コミットの時刻のラベル(`platform.example.com/committed-at`)を付けます。コミットから環境に出るまでの時間(DORA メトリクスの「変更のリードタイム」。Ch9)を測るためです。
+
 ### PC のブラウザで開く
 
 Dev Container の中で起動したアプリ(8083)と Mailpit の画面(8025)は、VS Code が PC に転送します。**PORTS** ビューで転送先のアドレスを確認し、ブラウザで開いてください。
@@ -145,6 +148,7 @@ internal/event/                 イベントの受信(Kafka から直接、ま�
 internal/feature/               機能フラグ(OpenFeature)
 internal/mail/                  メールの送信(SMTP)
 internal/server/                HTTP のハンドラー
+internal/telemetry/             トレース(OpenTelemetry)の設定
 .golangci.yml                   golangci-lint の設定
 compose.yaml                    ローカルの依存サービス
 Makefile                        共通のターゲット(CI も同じターゲットを呼ぶ)
@@ -163,6 +167,7 @@ Go の module のパスは `training-pfe/loan-notification-service` です。Git
 | メールの差出人 / 宛先 | `loan-screening@example.com` / `applicant@example.com` | `MAIL_FROM` / `MAIL_TO` |
 | イベントの受け取り方 | `kafka`(Kafka から直接)。`dapr` では Dapr の pub/sub から HTTP(`POST /dapr/events/hello`)で受け取る | `LOAN_MESSAGING` |
 | Dapr の pub/sub(Component)の名前 | `loan-pubsub` | `DAPR_PUBSUB_NAME` |
+| トレースの送り先(OTLP/HTTP。Ch9) | 無し(トレースを記録しない)。クラスターでは OpenTelemetry Operator が設定する | `OTEL_EXPORTER_OTLP_ENDPOINT` |
 | flagd の接続先 | 無し(フラグはすべて既定値)。`make run` は `localhost` を指定する | `FLAGD_HOST` / `FLAGD_PORT`(既定 8013) |
 
 機能フラグ:
