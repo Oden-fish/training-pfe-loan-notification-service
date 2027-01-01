@@ -11,6 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // TypeHello は、Hello World のイベントの種類(CloudEvents の type)。
@@ -71,9 +74,21 @@ func (h *Handler) Handle(ctx context.Context, e Event) error {
 		h.logger.Info("notification skipped (feature flag notificationsEnabled is off)", "id", e.ID)
 		return nil
 	}
-	if err := h.notifier.Notify(ctx, "与信審査アプリからのお知らせ", hello.Message); err != nil {
+	if err := h.notify(ctx, hello.Message); err != nil {
 		return fmt.Errorf("notify: %w", err)
 	}
 	h.logger.Info("notification sent", "id", e.ID)
+	return nil
+}
+
+// notify は、通知を送る。かかった時間を、トレースに 1 つの区間(span)として記録する。
+func (h *Handler) notify(ctx context.Context, body string) error {
+	ctx, span := otel.Tracer("training-pfe/loan-notification-service").Start(ctx, "send notification")
+	defer span.End()
+	if err := h.notifier.Notify(ctx, "与信審査アプリからのお知らせ", body); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "failed to send notification")
+		return err
+	}
 	return nil
 }

@@ -4,6 +4,8 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // HelloResponse は GET /hello の応答。
@@ -22,6 +24,14 @@ func NewHandler(service string) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "UP"})
 	})
 	return mux
+}
+
+// WithTracing は、受け取ったリクエストをトレースに記録する。ヘルスチェックは記録しない。
+func WithTracing(next http.Handler) http.Handler {
+	return otelhttp.NewHandler(next, "http",
+		otelhttp.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" }),
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method + " " + r.URL.Path }),
+	)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
