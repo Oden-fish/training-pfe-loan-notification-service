@@ -1,0 +1,29 @@
+# このサービスの API の定義。Backstage のカタログ(catalog-info.yaml)から参照する。
+# API を変えるときは、このファイルも一緒に変える
+openapi: 3.1.0
+info:
+  title: loan-notification-service
+  description: 審査結果の通知。現在は Hello World の段階
+  version: 0.1.0
+servers:
+  - url: http://localhost:8083
+    description: 手元(make run)
+paths:
+  /hello:
+    get:
+      operationId: hello
+      summary: Hello World
+      responses:
+        "200":
+          description: 応答
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HelloResponse" }
+components:
+  schemas:
+    HelloResponse:
+      type: object
+      required: [service, message]
+      properties:
+        service: { type: string, examples: [loan-notification-service] }
+        message: { type: string, examples: ["Hello, World"] }
