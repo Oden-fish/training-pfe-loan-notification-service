@@ -11,6 +11,7 @@
 | 依存サービス | Kafka(イベントの受信)、Mailpit(メール送信の模擬)、flagd(機能フラグ) |
 | Dapr(Ch7) | `LOAN_MESSAGING=dapr` で、Kafka から直接ではなく Dapr の pub/sub からイベントを受け取る(Dapr の Go SDK。購読はコードに書く) |
 | イメージのビルド | ko |
+| カタログ(Backstage) | `catalog-info.yaml`(サービスと API の情報)と `api/openapi.yaml`(API の定義)。API を変えるときは、一緒に変える |
 
 ## 開発環境
 

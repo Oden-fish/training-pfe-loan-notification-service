@@ -1,0 +1,33 @@
+# Backstage のカタログに載せる情報。Backstage が main のこのファイルを定期的に読む
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: loan-notification-service
+  title: 通知サービス
+  description: 審査結果の通知
+  tags: [go]
+  links:
+    - url: http://dev.localhost:8080/
+      title: dev 環境
+spec:
+  type: service
+  lifecycle: experimental
+  owner: team-app
+  system: loan-screening
+  providesApis:
+    - loan-notification-api
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: loan-notification-api
+  title: 通知 API
+  description: 審査結果を通知するサービスの API(現在は Hello World)
+spec:
+  type: openapi
+  lifecycle: experimental
+  owner: team-app
+  system: loan-screening
+  # API の定義は OpenAPI のファイルに書き、ここから読み込む
+  definition:
+    $text: ./api/openapi.yaml
