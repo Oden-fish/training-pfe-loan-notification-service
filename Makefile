@@ -17,6 +17,24 @@ RELEASE_TAG := $(patsubst v%,%,$(shell git describe --tags --exact-match --match
 CRANE_VERSION := v0.22.1
 CRANE := $(CURDIR)/bin/crane-$(CRANE_VERSION)
 
+# イメージの検査と署名の道具。バージョンは training-pfe-workshop の versions.env に合わせる
+TRIVY_VERSION := v0.77.0
+SYFT_VERSION := v1.58.0
+COSIGN_VERSION := v3.1.7
+SONAR_SCANNER_VERSION := 8.5.0.16571
+TRIVY := $(CURDIR)/bin/trivy-$(TRIVY_VERSION)
+SYFT := $(CURDIR)/bin/syft-$(SYFT_VERSION)
+COSIGN := $(CURDIR)/bin/cosign-$(COSIGN_VERSION)
+SONAR_SCANNER := $(CURDIR)/bin/sonar-scanner-$(SONAR_SCANNER_VERSION)/bin/sonar-scanner
+# 検査と署名の対象。REGISTRY が空のときは、ローカルの Docker にあるイメージ
+SCAN_IMAGE = $(if $(strip $(REGISTRY)),$(REGISTRY)/,ko.local/)$(APP_NAME):$(IMAGE_TAG)
+SCAN_SEVERITY ?= CRITICAL
+SBOM := $(CURDIR)/bin/sbom.cdx.json
+SIGNING_CONFIG := $(CURDIR)/bin/signing-config.json
+# HTTP のレジストリなど、追加の引数が要るときに使う(例: COSIGN_ARGS=--allow-http-registry CRANE_ARGS=--insecure)
+COSIGN_ARGS ?=
+CRANE_ARGS ?=
+
 KAFKA_TOPIC := loan-application-events
 COMPOSE := docker compose
 
@@ -56,6 +74,11 @@ fmt: $(GOLANGCI_LINT) ## フォーマットの自動修正(gofmt、goimports)
 run: ## アプリをローカルで起動する(http://localhost:8083。ソースを変えたら起動し直す)
 	FLAGD_HOST=localhost go run ./cmd/$(APP_NAME)
 
+.PHONY: sonar
+sonar: $(SONAR_SCANNER) ## ソースコードを解析し、SonarQube の基準(Quality Gate)を満たさなければ失敗する(SONAR_HOST_URL と SONAR_TOKEN を環境変数で渡す)
+	@test -n "$${SONAR_HOST_URL:-}" && test -n "$${SONAR_TOKEN:-}" || { echo "SONAR_HOST_URL と SONAR_TOKEN を環境変数で指定してください(training-pfe-workshop の docs/extra/04-sonarqube.md)" >&2; exit 1; }
+	$(SONAR_SCANNER)
+
 .PHONY: image
 image: $(KO) ## コンテナイメージを作る(ko)。REGISTRY を指定すると push する
 ifeq ($(strip $(REGISTRY)),)
@@ -63,6 +86,33 @@ ifeq ($(strip $(REGISTRY)),)
 else
 	KO_DOCKER_REPO=$(REGISTRY) $(KO) build --base-import-paths --image-label platform.example.com/committed-at=$(COMMITTED_AT) --tags $(IMAGE_TAG) ./cmd/$(APP_NAME)
 endif
+
+##@ サプライチェーン(イメージの検査と署名)
+
+.PHONY: scan
+scan: $(TRIVY) ## イメージの脆弱性を調べる(Trivy)。SCAN_SEVERITY の重大度で、直し方のあるものがあれば失敗する
+	$(TRIVY) image --scanners vuln --severity $(SCAN_SEVERITY) --ignore-unfixed --exit-code 1 --no-progress $(SCAN_IMAGE)
+
+.PHONY: sbom
+sbom: $(SYFT) ## SBOM(イメージに入っている部品の一覧)を $(SBOM) に作る(Syft、CycloneDX 形式)
+	$(SYFT) scan $(if $(strip $(REGISTRY)),registry,docker):$(SCAN_IMAGE) --output cyclonedx-json=$(SBOM) --quiet
+
+# 鍵は、環境変数 COSIGN_PRIVATE_KEY(中身)と COSIGN_PASSWORD で渡す。
+# 署名の設定(SIGNING_CONFIG)は空にする。公開の透明性ログ(Rekor)に、イメージの名前などを記録しないため
+.PHONY: sign
+sign: $(CRANE) $(COSIGN) ## push したイメージに署名し、署名した SBOM を付ける(cosign)。鍵が無ければ何もしない(REGISTRY を指定する)
+	@test -n "$(REGISTRY)" || { echo "REGISTRY=<push 先>(例: docker.io/<namespace>)を指定してください" >&2; exit 1; }
+	@if [[ -z "$${COSIGN_PRIVATE_KEY:-}" ]]; then \
+	  echo "警告: 署名の鍵(COSIGN_PRIVATE_KEY)が無いので、署名しません(training-pfe-workshop の make signing-key で登録します)"; \
+	  exit 0; \
+	fi; \
+	$(MAKE) --no-print-directory sbom; \
+	image="$(REGISTRY)/$(APP_NAME)@$$($(CRANE) digest $(CRANE_ARGS) $(SCAN_IMAGE))"; \
+	$(COSIGN) signing-config create --out $(SIGNING_CONFIG); \
+	echo "署名する: $$image"; \
+	$(COSIGN) sign --yes --key env://COSIGN_PRIVATE_KEY --signing-config $(SIGNING_CONFIG) $(COSIGN_ARGS) "$$image"; \
+	$(COSIGN) attest --yes --key env://COSIGN_PRIVATE_KEY --signing-config $(SIGNING_CONFIG) $(COSIGN_ARGS) \
+	  --type cyclonedx --predicate $(SBOM) "$$image"
 
 ##@ リリース
 
@@ -127,3 +177,32 @@ $(CRANE):
 	  curl -fsSL "https://github.com/google/go-containerregistry/releases/download/$(CRANE_VERSION)/go-containerregistry_$$(uname -s)_$$arch.tar.gz" \
 	  | tar -xz -C $(dir $@) crane
 	mv $(dir $@)crane $@
+
+$(TRIVY):
+	mkdir -p $(dir $@)
+	arch=$$(uname -m | sed -e 's/x86_64/64bit/' -e 's/aarch64/ARM64/'); \
+	  curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/$(TRIVY_VERSION)/trivy_$(TRIVY_VERSION:v%=%)_$$(uname -s)-$$arch.tar.gz" \
+	  | tar -xz -C $(dir $@) trivy
+	mv $(dir $@)trivy $@
+
+$(SYFT):
+	mkdir -p $(dir $@)
+	arch=$$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/'); \
+	  curl -fsSL "https://github.com/anchore/syft/releases/download/$(SYFT_VERSION)/syft_$(SYFT_VERSION:v%=%)_$$(uname -s | tr '[:upper:]' '[:lower:]')_$$arch.tar.gz" \
+	  | tar -xz -C $(dir $@) syft
+	mv $(dir $@)syft $@
+
+$(COSIGN):
+	mkdir -p $(dir $@)
+	arch=$$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/'); \
+	  curl -fsSLo $@.tmp "https://github.com/sigstore/cosign/releases/download/$(COSIGN_VERSION)/cosign-$$(uname -s | tr '[:upper:]' '[:lower:]')-$$arch"
+	chmod +x $@.tmp
+	mv $@.tmp $@
+
+# Java の実行環境も入っている配布物を使う(Java が無い環境でも動くように)
+$(SONAR_SCANNER):
+	mkdir -p $(CURDIR)/bin
+	arch=$$(uname -m | sed -e 's/x86_64/x64/'); \
+	  curl -fsSLo $(CURDIR)/bin/sonar-scanner.zip "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-$(SONAR_SCANNER_VERSION)-linux-$$arch.zip"; \
+	  unzip -q -o -d $(CURDIR)/bin $(CURDIR)/bin/sonar-scanner.zip; \
+	  mv $(CURDIR)/bin/sonar-scanner-$(SONAR_SCANNER_VERSION)-linux-$$arch $(CURDIR)/bin/sonar-scanner-$(SONAR_SCANNER_VERSION)

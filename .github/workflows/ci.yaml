@@ -16,10 +16,17 @@ jobs:
     uses: Oden-fish/training-pfe-platform-pipelines/.github/workflows/ci.yaml@v1
     with:
       language: go
+      # push したイメージの脆弱性を調べ、通ったものにだけ署名する
+      publish-targets: image scan sign
       # タグ v1.2.3 では、イメージを作り直さずに、そのコミットのイメージに 1.2.3 のタグを追加する
       tag-targets: release-image
       # push の後に、環境リポジトリの notification のタグを書き換える PR を出す(main → dev、release/* → staging、タグ → production)
       promote: notification
+      # SonarQube の解析。変数 SONAR_HOST_URL が未設定のときは飛ばす
+      sonar: true
     secrets:
       registry-password: ${{ secrets.REGISTRY_PASSWORD }}
       env-repo-token: ${{ secrets.ENV_REPO_TOKEN }}
+      cosign-private-key: ${{ secrets.COSIGN_PRIVATE_KEY }}
+      cosign-password: ${{ secrets.COSIGN_PASSWORD }}
+      sonar-token: ${{ secrets.SONAR_TOKEN }}
